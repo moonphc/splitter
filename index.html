@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>智能支出分攤器</title>
+    <style>
+        body { font-family: 'Segoe UI', sans-serif; max-width: 900px; margin: 0 auto; padding: 20px; background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); color: #333; }
+        .container { background: white; border-radius: 15px; box-shadow: 0 10px 30px rgba(0,0,0,0.2); padding: 30px; margin-bottom: 20px; }
+        h1, h2 { text-align: center; color: #4a5568; }
+        .input-group { display: flex; gap: 10px; flex-wrap: wrap; margin: 15px 0; }
+        input, select, button { padding: 12px 16px; border: 2px solid #e2e8f0; border-radius: 8px; font-size: 16px; }
+        input:focus, select:focus { border-color: #667eea; outline: none; }
+        button { background: linear-gradient(45deg, #667eea, #764ba2); color: white; border: none; cursor: pointer; transition: transform 0.2s; }
+        button:hover { transform: translateY(-2px); }
+        button.danger { background: linear-gradient(45deg, #f093fb, #f5576c); }
+        .list-item { background: #f7fafc; padding: 15px; margin: 10px 0; border-radius: 10px; border-left: 5px solid #667eea; }
+        table { width: 100%; border-collapse: collapse; margin: 20px 0; }
+        th, td { padding: 12px; text-align: left; border-bottom: 1px solid #e2e8f0; }
+        th { background: #edf2f7; font-weight: 600; }
+        .owe { color: #e53e3e; font-weight: bold; }
+        .credit { color: #38a169; font-weight: bold; }
+        .settle { background: #c6f6d5; padding: 10px; border-radius: 8px; margin: 5px 0; }
+        @media (max-width: 600px) { .input-group { flex-direction: column; } }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>🧾 智能支出分攤器</h1>
+        <p style="text-align: center; color: #666;">輸入參與者 & 支出，自動計算平均 + 最小轉帳</p>
+    </div>
+
+    <div class="container">
+        <h2>👥 參與者管理</h2>
+        <div class="input-group">
+            <input type="text" id="personName" placeholder="姓名 (e.g. aaa)" maxlength="20">
+            <button onclick="addPerson()">新增參與者</button>
+            <button class="danger" onclick="removePerson()" style="width: 150px;">移除選中</button>
+        </div>
+        <select id="peopleSelect" size="3" style="flex: 1; min-width: 150px;"></select>
+    </div>
+
+    <div class="container">
+        <h2>💰 新增支出</h2>
+        <div class="input-group">
+            <input type="number" id="expenseAmount" placeholder="金額 (e.g. 100)" step="0.01" min="0">
+            <select id="payerSelect"></select>
+            <button onclick="addExpense()">新增支出</button>
+        </div>
+        <div id="expensesList"></div>
+    </div>
+
+    <div class="container">
+        <div style="text-align: center;">
+            <button onclick="calculateBalances()" style="font-size: 18px; padding: 15px 40px;">🚀 計算分攤</button>
+            <button class="danger" onclick="resetAll()" style="font-size: 18px; padding: 15px 40px;">🔄 重置全部</button>
+        </div>
+    </div>
+
+    <div class="container" id="results" style="display: none;">
+        <h2>📊 結果</h2>
+        <p style="font-size: 24px; text-align: center; color: #38a169;"><strong>平均支出: <span id="averageDisplay">$0.00</span></strong></p>
+        <h3>餘額明細</h3>
+        <table id="balanceTable">
+            <thead><tr><th>姓名</th><th>付出總額</th><th>應付平均</th><th>淨餘額</th></tr></thead>
+            <tbody></tbody>
+        </table>
+        <h3>💳 最小轉帳建議 (<span id="settleCount">0</span> 筆)</h3>
+        <div id="settlements"></div>
+    </div>
+
+    <script>
+        let people = JSON.parse(localStorage.getItem('people')) || [];
+        let expenses = JSON.parse(localStorage.getItem('expenses')) || [];
+
+        function saveData() {
+            localStorage.setItem('people', JSON.stringify(people));
+            localStorage.setItem('expenses', JSON.stringify(expenses));
+        }
+
+        function updatePeopleSelect() {
+            const selects = ['peopleSelect', 'payerSelect'];
+            selects.forEach(id => {
+                const select = document.getElementById(id);
+                select.innerHTML = '';
+                people.forEach(p => select.innerHTML += `<option value="${p}">${p}</option>`);
+            });
+        }
+
+        function addPerson() {
+            const name = document.getElementById('personName').value.trim();
+            if (name && !people.includes(name)) {
+                people.push(name);
+                saveData();
+                updatePeopleSelect();
+                document.getElementById('personName').value = '';
+            }
+        }
+
+        function removePerson() {
+            const select = document.getElementById('peopleSelect');
+            const selected = select.value;
+            if (selected) {
+                people = people.filter(p => p !== selected);
+                expenses = expenses.filter(e => e.payer !== selected);
+                saveData();
+                updatePeopleSelect();
+                updateExpensesList();
+            }
+        }
+
+        function addExpense() {
+            const amount = parseFloat(document.getElementById('expenseAmount').value);
+            const payer = document.getElementById('payerSelect').value;
+            if (amount > 0 && payer && people.includes(payer)) {
+                expenses.push({ payer, amount: parseFloat(amount.toFixed(2)) });
+                saveData();
+                updateExpensesList();
+                document.getElementById('expenseAmount').value = '';
+                document.getElementById('payerSelect').value = '';
+            }
+        }
+
+        function updateExpensesList() {
+            const list = document.getElementById('expensesList');
+            list.innerHTML = expenses.map(e => 
+                `<div class="list-item">${e.payer} 支付 <strong>$${e.amount.toFixed(2)}</strong></div>`
+            ).join('');
+        }
+
+        function calculateBalances() {
+            if (people.length === 0 || expenses.length === 0) {
+                alert('請新增參與者和支出！');
+                return;
+            }
+
+            const paid = {};
+            people.forEach(p => paid[p] = 0);
+            expenses.forEach(e => paid[e.payer] += e.amount);
+
+            const total = Object.values(paid).reduce((s, v) => s + v, 0);
+            const average = total / people.length;
+
+            const balances = {};
+            people.forEach(p => balances[p] = paid[p] - average);
+
+            // 貪婪演算法：大欠給大多，min 交易數 [web:23]
+            const debtors = people.filter(p => balances[p] < 0).map(p => ({name: p, bal: balances[p]})).sort((a,b) => b.bal - a.bal); // 大欠先
+            const creditors = people.filter(p => balances[p] > 0).map(p => ({name: p, bal: balances[p]})).sort((a,b) => b.bal - a.bal); // 大多先
+
+            const settlements = [];
+            let di = 0, ci = 0;
+            while (di < debtors.length && ci < creditors.length) {
+                const transfer = Math.min(Math.abs(debtors[di].bal), creditors[ci].bal);
+                settlements.push({
+                    from: debtors[di].name,
+                    to: creditors[ci].name,
+                    amount: transfer
+                });
+                debtors[di].bal += transfer;
+                creditors[ci].bal -= transfer;
+                if (Math.abs(debtors[di].bal) < 0.01) di++;
+                if (Math.abs(creditors[ci].bal) < 0.01) ci++;
+            }
+
+            // 顯示
+            document.getElementById('averageDisplay').textContent = average.toFixed(2);
+            document.getElementById('settleCount').textContent = settlements.length;
+
+            const tbody = document.querySelector('#balanceTable tbody');
+            tbody.innerHTML = people.map(p => {
+                const bal = balances[p];
+                const cls = bal > 0 ? 'credit' : bal < 0 ? 'owe' : '';
+                return `<tr><td>${p}</td><td>$${paid[p].toFixed(2)}</td><td>$${average.toFixed(2)}</td><td class="${cls}">$${bal.toFixed(2)}</td></tr>`;
+            }).join('');
+
+            const settlementsDiv = document.getElementById('settlements');
+            settlementsDiv.innerHTML = settlements.map(s => 
+                `<div class="settle">${s.from} <strong>給</strong> ${s.to} <strong>$${s.amount.toFixed(2)}</strong></div>`
+            ).join('') || '<p style="color: #666;">已平衡！無需轉帳</p>';
+
+            document.getElementById('results').style.display = 'block';
+            document.getElementById('results').scrollIntoView({ behavior: 'smooth' });
+        }
+
+        function resetAll() {
+            if (confirm('確定重置全部數據？')) {
+                people = [];
+                expenses = [];
+                localStorage.clear();
+                updatePeopleSelect();
+                updateExpensesList();
+                document.getElementById('results').style.display = 'none';
+            }
+        }
+
+        // 初始化
+        updatePeopleSelect();
+        updateExpensesList();
+    </script>
+</body>
+</html>
